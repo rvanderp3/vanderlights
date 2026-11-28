@@ -130,8 +130,7 @@ class Net:
     def state(self):
         d = {name: self.desired[i] for i, name in enumerate(self.channels)}
         r, g, b = d.get("R", 0), d.get("G", 0), d.get("B", 0)
-        # Default to full brightness when the layout only sends R,G,B (3-channel mode).
-        bright = d.get("brightness", 255)
+        bright = d.get("brightness", 0)
         mode = d.get("mode", 0)
         speed = d.get("speed", 0)
         return (r, g, b, bright, mode, speed)

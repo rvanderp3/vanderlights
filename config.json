@@ -8,25 +8,19 @@
       "name": "net1",
       "mac": "BE:29:D8:00:02:FC",
       "offset": 0,
-      "channels": ["R", "G", "B"]
+      "channels": ["R", "G", "B", "brightness", "mode", "speed"]
     },
     {
       "name": "net2",
       "mac": "BE:29:D8:00:03:7E",
-      "offset": 3,
-      "channels": ["R", "G", "B"]
-    },
-    {
-      "name": "net3",
-      "mac": "BE:29:D8:00:05:63",
       "offset": 6,
-      "channels": ["R", "G", "B"]
+      "channels": ["R", "G", "B", "brightness", "mode", "speed"]
     },
     {
       "name": "net4",
       "mac": "BE:29:D8:00:01:4F",
-      "offset": 9,
-      "channels": ["R", "G", "B"]
+      "offset": 12,
+      "channels": ["R", "G", "B", "brightness", "mode", "speed"]
     }
   ]
 }
