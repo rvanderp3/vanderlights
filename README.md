@@ -38,18 +38,25 @@ sudo systemctl enable --now netlightd.service
 ## netlightd — DDP bridge
 
 Listens on UDP **`192.168.0.28:4048`** for DDP (as sent by xLights) and pushes
-state changes to the lights. Each net uses 6 channels:
+state changes to the lights. Each net uses 3 channels:
 
 ```
-+0 R  +1 G  +2 B  +3 brightness  +4 mode  +5 speed
++0 R  +1 G  +2 B
 ```
 
-- `brightness` 0–255 → value 0–1000; `0` turns the light off.
-- `mode` **0** = solid RGB colour; **1–58** = a built-in scene (see scenes below).
-- `speed` is reserved (scenes expose no speed in this protocol).
+- The net shows a **solid** colour. Brightness is derived from the colour:
+  `V = max(R,G,B) / 255 * 1000`, so `(0,0,0)` turns the light off and a dimmer
+  colour is a dimmer light (the sequence's palette brightness carries through).
 
-`config.json` maps each net to a BT-MAC + DDP offset. Run `--list`, `--scenes`,
-or `--probe MAC --color rrggbb` to inspect/test.
+`config.json` maps each net to a BT-MAC + DDP offset (`0/3/6`). Run `--list`,
+`--scenes`, or `--probe MAC --color rrggbb` to inspect/test.
+
+### Scenes later
+
+Built-in scenes (mode 1–58) are **parked**. To bring them back, re-add a per-net
+control node (a `mode` channel) that the sequence generator never writes — e.g. a
+separate "control" model held at a fixed scene — and list `mode` in the net's
+`channels`. Never let rhythmic effects write it.
 
 ## perled — per-LED pictures, text, images
 
@@ -88,9 +95,9 @@ Set the `mode` channel to one of these (see `netlightd.py --scenes`):
 
 ## xLights
 
-Add a **DDP** output → `192.168.0.28:4048`, one universe, 24 channels used
-(6 per net). Wire each net's model to `R,G,B,brightness,mode,speed`. Leave mode
-at 0 for plain colours; set it 1–58 for effects.
+Add a **DDP** output → `192.168.0.28:4048`, one universe, 12 channels used
+(3 per net). Wire each net's model to `R,G,B` (1 node). The nets follow the
+sequence's colour; brightness is derived from the colour.
 
 ## Files
 

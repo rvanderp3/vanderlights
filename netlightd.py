@@ -33,7 +33,10 @@ import signal
 import sys
 import time
 
-from bleak import BleakClient
+try:
+    from bleak import BleakClient
+except ImportError:  # tests / hosts without BlueZ
+    BleakClient = None
 
 WRITE_UUID = "49535343-8841-43f4-a8d4-ecbe34729bb3"  # write w/o response
 NOTIFY_UUID = "49535343-1e4d-4bd9-ba61-23c647249616"  # replies / status
@@ -146,9 +149,15 @@ class Net:
 
     def commands(self):
         r, g, b, bright, mode, speed = self.state()
-        if bright == 0:
-            return [power(False)]
-        v = max(10, round(bright / 255 * 1000))
+        if "brightness" in self.channels:
+            if bright == 0:
+                return [power(False)]
+            v = max(10, round(bright / 255 * 1000))
+        else:
+            top = max(r, g, b)
+            if top == 0:
+                return [power(False)]
+            v = max(10, round(top / 255 * 1000))
         if mode == 0:
             return [power(True), solid_color(r, g, b, v)]
         return [power(True), scene(mode, v)]
@@ -157,6 +166,8 @@ class Net:
     async def ensure_connected(self):
         if self.client is not None and self.client.is_connected:
             return True
+        if BleakClient is None:
+            raise RuntimeError("bleak not installed")
         c = BleakClient(self.mac)
         await c.connect()
         self.client = c
