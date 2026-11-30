@@ -305,6 +305,19 @@ class DdpSender:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._last = None
 
+    @staticmethod
+    def _sig(panel):
+        return (panel.on, panel.bri, panel.fx, tuple(panel.col))
+
+    def prime(self, panel):
+        """Remember the panel's state without sending it.
+
+        Called at startup so a proxy (re)start never asserts a panel state
+        over xLights; the nets are only driven once the panel actually
+        changes.
+        """
+        self._last = self._sig(panel)
+
     def send(self, panel):
         """Send the panel state, but only if it changed since the last send.
 
@@ -312,7 +325,7 @@ class DdpSender:
         the proxy from re-asserting its panel over xLights while a sequence
         plays.
         """
-        sig = (panel.on, panel.bri, panel.fx, tuple(panel.col))
+        sig = self._sig(panel)
         if sig == self._last:
             return False
         pkt = build_ddp_packet(panel, self.nets)
@@ -766,8 +779,9 @@ async def run(host, port, data_dir, target_host, target_port, config_path,
     ddp = DdpSender(target_host, target_port or bridge_port, nets)
     server = WledProxyServer(data_dir, ddp, panel)
 
-    # Push initial state once so the lights assume the panel's defaults.
-    ddp.send(panel)
+    # Remember the panel's startup state without sending it, so a proxy
+    # restart never asserts a lit panel over xLights.
+    ddp.prime(panel)
 
     stop = asyncio.Event()
     srv = await asyncio.start_server(server.handle, host, port)
