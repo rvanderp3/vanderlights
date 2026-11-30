@@ -1,0 +1,18 @@
+[Unit]
+Description=wled_proxy: WLED web UI -> DDP bridge for Hello Fairy net lights
+After=network.target netlightd.service
+Wants=netlightd.service
+
+[Service]
+Type=simple
+User=orangepi
+ExecStart=/usr/bin/python3 /home/orangepi/vanderlights/wled_proxy.py \
+    --config /home/orangepi/vanderlights/config.json \
+    --data /home/orangepi/WLED_34E/wled00/data \
+    --host 0.0.0.0 --port 8888 \
+    --target 127.0.0.1 --target-port 4048
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
