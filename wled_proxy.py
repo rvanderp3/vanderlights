@@ -10,9 +10,9 @@ the `/ws` WebSocket (both JSON in current WLED) so the stock WLED web UI works
 unchanged, but every "light" command it receives is turned into one DDP packet
 for netlightd, which drives the real BLE net lights.
 
-One panel controls ALL configured nets: each net's 6 DDP channels get the same
-    R G B brightness mode speed
-from the single WLED segment the panel edits.
+One panel controls ALL configured nets: each net's declared DDP channels get
+the panel's colour (and, for nets that declare a ``brightness`` channel,
+its brightness).
 
 Endpoints implemented (all the main control panel needs):
   HTTP:  /  /json/si /json/state /json/info /json/effects /json/fxdata
