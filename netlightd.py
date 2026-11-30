@@ -199,8 +199,12 @@ class Net:
 class DdpProtocol(asyncio.DatagramProtocol):
     def __init__(self, nets):
         self.nets = nets
+        self._src = None
 
     def datagram_received(self, data, addr):
+        if addr[0] != self._src:
+            self._src = addr[0]
+            print(f"[{time.strftime('%H:%M:%S')}] DDP source: {addr[0]}", flush=True)
         if len(data) < 10:
             return
         # DDP header: [0]=ver [1]=flags [2]=seq [3]=type [4:8]=offset [8:10]=len
