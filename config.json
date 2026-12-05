@@ -3,6 +3,7 @@
   "port": 4048,
   "interval": 0.2,
   "heartbeat": 20.0,
+  "adapter": "hci1",
   "nets": [
     {
       "name": "net1",

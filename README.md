@@ -35,6 +35,23 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now netlightd.service
 ```
 
+### Adapter pin + self-reset
+
+`config.json` sets `"adapter"` (here `"hci1"`, the onboard controller). Every
+link is pinned to that controller, and `AdapterGuard` resets it
+(`hciconfig <adapter> reset`) after `reset_after` consecutive connect failures,
+so a wedged adapter recovers in seconds instead of staying dead — on 2026-12-05
+it logged 9,533 timeouts over ~22 h and never came back on its own. The reset is
+targeted, not a `bluetoothd` restart: on this Pi the Bluetooth dongle and the
+Ethernet adapter share a USB hub, so a bluetoothd restart also drops the
+network.
+
+The daemon runs as `orangepi`, so the reset needs one passwordless sudo rule:
+
+```
+orangepi ALL=(root) NOPASSWD: /usr/bin/hciconfig hci1 reset
+```
+
 ## netlightd — DDP bridge
 
 Listens on UDP **`192.168.0.28:4048`** for DDP (as sent by xLights) and pushes

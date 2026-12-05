@@ -30,6 +30,7 @@ import colorsys
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -107,11 +108,12 @@ def info_request():
 # ---------------------------------------------------------------------------
 
 class Net:
-    def __init__(self, cfg):
+    def __init__(self, cfg, adapter=None):
         self.name = cfg["name"]
         self.mac = cfg["mac"].upper()
         self.offset = cfg.get("offset", 0)
         self.channels = cfg.get("channels", DEFAULT_CHANNELS)
+        self.adapter = adapter  # BlueZ adapter to pin this link to (e.g. "hci1")
         self.client = None
         self.desired = [0] * len(self.channels)
         self.last_sent = None
@@ -163,13 +165,36 @@ class Net:
         return [power(True), scene(mode, v)]
 
     # -- BLE ---------------------------------------------------------------
+    @staticmethod
+    async def _release_client(client):
+        """Close a client's D-Bus connection, ignoring teardown errors.
+
+        bleak opens a fresh D-Bus connection per client (to dodge a BlueZ
+        notification quirk) and only closes it from ``disconnect()``. Letting a
+        client go without this leaks system-bus connections until dbus-daemon's
+        per-user limit is hit and every new connect fails.
+        """
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
     async def ensure_connected(self):
         if self.client is not None and self.client.is_connected:
             return True
         if BleakClient is None:
             raise RuntimeError("bleak not installed")
-        c = BleakClient(self.mac)
-        await c.connect()
+        # Drop any stale client before replacing it so its bus is released.
+        if self.client is not None:
+            await self._release_client(self.client)
+            self.client = None
+        bluez = {"bluez": {"adapter": self.adapter}} if self.adapter else {}
+        c = BleakClient(self.mac, **bluez)
+        try:
+            await c.connect()
+        except Exception:
+            await self._release_client(c)
+            raise
         self.client = c
         return True
 
@@ -222,7 +247,73 @@ class DdpProtocol(asyncio.DatagramProtocol):
 # Daemon
 # ---------------------------------------------------------------------------
 
-async def net_worker(net, stop, log, interval, heartbeat, first_delay=0.0):
+def default_reset_command(adapter):
+    """The privileged, targeted controller reset for one adapter.
+
+    ``hciconfig <adapter> reset`` issues an HCI Reset to that controller alone,
+    so it clears a wedged adapter without a bluetoothd restart -- which on this
+    Pi also re-enumerates the USB hub that the Bluetooth dongle and Ethernet
+    share. Needs a passwordless sudo rule for exactly this command.
+    """
+    return ["sudo", "-n", "/usr/bin/hciconfig", adapter, "reset"]
+
+
+class AdapterGuard:
+    """Reset the BLE adapter when connects stay broken.
+
+    A wedged controller does not recover on its own: on 2026-12-05 the bridge
+    logged 9,533 consecutive TimeoutErrors over ~22 h and never came back.
+    After ``after`` failures with no success between them, reset the adapter
+    once, then wait ``cooldown`` seconds before it may fire again.
+    """
+
+    def __init__(self, adapter, *, after=10, cooldown=120.0, command=None,
+                 log=print):
+        self.adapter = adapter
+        self.after = after
+        self.cooldown = cooldown
+        self.command = command or (default_reset_command(adapter) if adapter else None)
+        self.log = log
+        self.fails = 0
+        self.last_reset = 0.0
+        self._lock = asyncio.Lock()
+
+    def note_success(self):
+        self.fails = 0
+
+    def note_failure(self):
+        self.fails += 1
+
+    async def maybe_reset(self, nets):
+        if not self.adapter or not self.command:
+            return False
+        if self.fails < self.after or time.monotonic() - self.last_reset < self.cooldown:
+            return False
+        async with self._lock:
+            now = time.monotonic()
+            if self.fails < self.after or now - self.last_reset < self.cooldown:
+                return False
+            fails, self.fails, self.last_reset = self.fails, 0, now
+        self.log(f"adapter {self.adapter}: {fails} consecutive connect failures - "
+                 f"resetting ({' '.join(self.command)})")
+        for n in nets:
+            if n.client is not None:
+                await Net._release_client(n.client)
+                n.client = None
+            n.connected = False
+        try:
+            proc = await asyncio.to_thread(subprocess.run, self.command,
+                                           capture_output=True, text=True, timeout=20)
+            self.log(f"adapter {self.adapter}: reset rc={proc.returncode} "
+                     f"{proc.stderr.strip()}")
+        except Exception as e:
+            self.log(f"adapter {self.adapter}: reset failed: {type(e).__name__}: {e}")
+        await asyncio.sleep(2.0)
+        return True
+
+
+async def net_worker(net, stop, log, interval, heartbeat, first_delay=0.0,
+                     guard=None, nets=()):
     if first_delay:
         await asyncio.sleep(first_delay)
     backoff = 1.0
@@ -235,9 +326,14 @@ async def net_worker(net, stop, log, interval, heartbeat, first_delay=0.0):
                 log(f"{net.name}: {net.describe()}")
                 last_change = time.time()
             backoff = 1.0
+            if guard is not None:
+                guard.note_success()
         except Exception as e:
             log(f"{net.name}: error: {type(e).__name__}: {e}")
             net.connected = False
+            if guard is not None:
+                guard.note_failure()
+                await guard.maybe_reset(nets)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30.0)
             continue
@@ -247,7 +343,11 @@ async def net_worker(net, stop, log, interval, heartbeat, first_delay=0.0):
 async def run_daemon(cfg, log):
     interval = cfg.get("interval", 0.1)
     heartbeat = cfg.get("heartbeat", 20.0)
-    nets = [Net(n) for n in cfg["nets"]]
+    adapter = cfg.get("adapter")
+    nets = [Net(n, adapter=adapter) for n in cfg["nets"]]
+    guard = AdapterGuard(adapter, after=cfg.get("reset_after", 10),
+                         cooldown=cfg.get("reset_cooldown", 120.0),
+                         command=cfg.get("reset_command"), log=log)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -256,12 +356,16 @@ async def run_daemon(cfg, log):
         except NotImplementedError:
             pass
 
+    if adapter:
+        log(f"BLE adapter pinned: {adapter} (guard resets it after "
+            f"{guard.after} consecutive failures)")
     for n in nets:
         log(f"  {n.name}: {n.mac} offset={n.offset} channels={n.channels}")
 
     # Stagger first-connect attempts so BlueZ doesn't reject them all at once.
     workers = [asyncio.create_task(net_worker(n, stop, log, interval, heartbeat,
-                                              first_delay=i * 1.5))
+                                              first_delay=i * 1.5,
+                                              guard=guard, nets=nets))
                for i, n in enumerate(nets)]
 
     loop = asyncio.get_running_loop()
@@ -295,7 +399,7 @@ def load_config(path):
 
 
 async def run_probe(cfg, mac, color_hex):
-    nets = [Net(n) for n in cfg["nets"]]
+    nets = [Net(n, adapter=cfg.get("adapter")) for n in cfg["nets"]]
     net = None
     if mac:
         mac = mac.upper()
